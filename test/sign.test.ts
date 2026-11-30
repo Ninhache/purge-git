@@ -178,6 +178,29 @@ describe("dry run with --sign", () => {
     expect(logs.join("\n")).toMatch(/Signatures lost: 1\./);
   });
 
+  it("should keep the signature of a commit the rewrite leaves unchanged", async () => {
+    const work = join(root, "kept");
+    const keptRemote = join(root, "kept.git");
+    git(root, ["init", "--quiet", work]);
+    git(work, ["commit", "--quiet", "--allow-empty", "-S", "-m", "theirs signed"], {
+      GIT_AUTHOR_NAME: "Someone",
+      GIT_AUTHOR_EMAIL: "tester@example.com",
+      GIT_COMMITTER_NAME: "Someone",
+      GIT_COMMITTER_EMAIL: "tester@example.com",
+    });
+    commitAs(work, OLD[0] ?? "", "mine");
+    git(root, ["clone", "--quiet", "--bare", work, keptRemote]);
+    const first = git(keptRemote, ["rev-parse", "main~1"]);
+    await dryRun(ctx, config, "kept", keptRemote, { sign: true });
+    const mirror = repoPaths(ctx.cache, "kept").mirror;
+    expect(git(mirror, ["rev-parse", "main~1"])).toBe(first);
+    expect(statuses(mirror)).toEqual([
+      `mine ${IDENTITY.email} G`,
+      "theirs signed tester@example.com G",
+    ]);
+    expect(logs.join("\n")).toMatch(/keep their signature: 1\. Signatures lost: 0\./);
+  });
+
   it("should stop with an unlock hint when the signing key cannot sign", async () => {
     appendFileSync(join(root, "gitconfig"), "[user]\n\tsigningkey = 0000000000000000\n");
     await expect(dryRun(ctx, config, "repo", remote, { sign: true })).rejects.toThrow(

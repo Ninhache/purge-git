@@ -197,7 +197,7 @@ export function report(
 
 export function signReport(signed: SignResult, unsigned: number): string {
   const lines = [
-    `Signed ${signed.signed} of your commits, ${signed.web} of them made on github.com and now committed as you. ${signed.recreated - signed.signed} other commits were rebuilt unsigned. Signatures lost: ${signed.lost}. Tags moved: ${signed.tagsMoved}.`,
+    `Signed ${signed.signed} of your commits, ${signed.web} of them made on github.com and now committed as you. ${signed.recreated - signed.signed} other commits were rebuilt unsigned. Unchanged commits that keep their signature: ${signed.kept}. Signatures lost: ${signed.lost}. Tags moved: ${signed.tagsMoved}.`,
     unsigned === 0
       ? "Proof: every commit you committed carries a good signature."
       : `Proof FAILED: ${unsigned} of your commits have no good signature.`,

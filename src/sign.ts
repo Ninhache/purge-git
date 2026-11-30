@@ -8,6 +8,7 @@ export interface SignResult {
   signed: number;
   recreated: number;
   web: number;
+  kept: number;
   lost: number;
   tagsMoved: number;
 }
@@ -162,11 +163,64 @@ export async function toSign(runner: Run, dir: string, email: string): Promise<n
   ).length;
 }
 
-export async function signedCommits(runner: Run, dir: string): Promise<Set<string>> {
-  if (!(await hasCommits(runner, dir))) return new Set();
-  return new Set(
-    (await history(runner, dir)).filter((entry) => entry.status !== "N").map((entry) => entry.sha),
-  );
+export interface Original {
+  raw: string;
+  status: string;
+}
+
+export async function signedCommits(runner: Run, dir: string): Promise<Map<string, Original>> {
+  const signed = new Map<string, Original>();
+  if (!(await hasCommits(runner, dir))) return signed;
+  for (const entry of await history(runner, dir)) {
+    if (entry.status === "N") continue;
+    const raw = await runOk(runner, "git", ["-C", dir, "cat-file", "commit", entry.sha]);
+    signed.set(entry.sha, { raw, status: entry.status });
+  }
+  return signed;
+}
+
+function headerLines(raw: string): { headers: string[]; message: string } {
+  const split = raw.indexOf("\n\n");
+  return {
+    headers: (split === -1 ? raw : raw.slice(0, split)).split("\n"),
+    message: split === -1 ? "" : raw.slice(split),
+  };
+}
+
+function withoutSignature(headers: string[]): string[] {
+  const kept: string[] = [];
+  let inSignature = false;
+  for (const line of headers) {
+    if (line.startsWith("gpgsig")) inSignature = true;
+    else if (!(inSignature && line.startsWith(" "))) inSignature = false;
+    if (!inSignature) kept.push(line);
+  }
+  return kept;
+}
+
+async function restore(
+  runner: Run,
+  dir: string,
+  sha: string,
+  parents: string[],
+  original: string,
+  { raw }: Original,
+): Promise<boolean> {
+  const before = headerLines(raw);
+  const originalParents = before.headers
+    .filter((line) => line.startsWith("parent "))
+    .map((line) => line.slice("parent ".length));
+  if (originalParents.join(" ") !== parents.join(" ")) return false;
+  const now = headerLines(await runOk(runner, "git", ["-C", dir, "cat-file", "commit", sha]));
+  const bare = (headers: string[]) =>
+    withoutSignature(headers)
+      .filter((line) => !line.startsWith("parent "))
+      .join("\n");
+  if (bare(before.headers) !== bare(now.headers) || before.message !== now.message) return false;
+  const written = await runner("git", ["-C", dir, "hash-object", "-t", "commit", "-w", "--stdin"], {
+    input: raw,
+  });
+  return written.code === 0 && written.stdout.trim() === original;
 }
 
 async function filterMap(dir: string): Promise<Map<string, string>> {
@@ -188,14 +242,25 @@ export async function signMine(
   runner: Run,
   dir: string,
   me: Config["identity"],
-  originalSigned: Set<string> = new Set(),
+  originalSigned: Map<string, Original> = new Map(),
 ): Promise<SignResult> {
-  const result: SignResult = { signed: 0, recreated: 0, web: 0, lost: 0, tagsMoved: 0 };
+  const result: SignResult = { signed: 0, recreated: 0, web: 0, kept: 0, lost: 0, tagsMoved: 0 };
   if (!(await hasCommits(runner, dir))) return result;
   const mine = me.email.toLowerCase();
+  const rewritten = await filterMap(dir);
+  const sources = new Map([...rewritten].map(([original, filtered]) => [filtered, original]));
   const moved = new Map<string, string>();
   for (const entry of await history(runner, dir)) {
     const parents = entry.parents.map((parent) => moved.get(parent) ?? parent);
+    const source = sources.get(entry.sha);
+    const original = source && source !== entry.sha ? originalSigned.get(source) : undefined;
+    const trusted =
+      original && (entry.committer !== mine || GOOD.has(original.status)) ? original : undefined;
+    if (source && trusted && (await restore(runner, dir, entry.sha, parents, source, trusted))) {
+      moved.set(entry.sha, source);
+      result.kept += 1;
+      continue;
+    }
     const parentsMoved = parents.some((parent, index) => parent !== entry.parents[index]);
     const web =
       entry.committer === WEB_FLOW &&
@@ -212,9 +277,8 @@ export async function signMine(
     if (web) result.web += 1;
   }
   result.tagsMoved = await moveRefs(runner, dir, moved);
-  const rewritten = await filterMap(dir);
   const status = new Map((await history(runner, dir)).map((entry) => [entry.sha, entry.status]));
-  for (const original of originalSigned) {
+  for (const original of originalSigned.keys()) {
     const filtered = rewritten.get(original) ?? original;
     const final = moved.get(filtered) ?? filtered;
     if (final !== original && !GOOD.has(status.get(final) ?? "N")) result.lost += 1;
