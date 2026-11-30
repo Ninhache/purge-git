@@ -24,7 +24,7 @@ import {
   scan,
 } from "./git";
 import { inventoryFile, type RepoPaths, repoPaths } from "./paths";
-import { type SignResult, signMine, unsignedMine } from "./sign";
+import { type SignResult, signedCommits, signMine, toSign, unsignedMine } from "./sign";
 import { lineMatchers, stripPatterns } from "./strip";
 import { table } from "./table";
 
@@ -109,8 +109,13 @@ export async function dryRun(
   const patterns = stripPatterns(config);
   const matchers = lineMatchers(patterns);
   const before = await scan(ctx.run, paths.mirror, config.oldEmails, matchers);
-  if (before.matching === 0 && before.matchingTags === 0) {
-    ctx.log(`${repo}: no commit or tag uses an old address or an AI line. Nothing to rewrite.`);
+  const pending = options.sign ? await toSign(ctx.run, paths.mirror, config.identity.email) : 0;
+  if (before.matching === 0 && before.matchingTags === 0 && pending === 0) {
+    ctx.log(
+      options.sign
+        ? `${repo}: no commit or tag uses an old address or an AI line, and every commit of yours is signed. Nothing to rewrite.`
+        : `${repo}: no commit or tag uses an old address or an AI line. Nothing to rewrite.`,
+    );
     return { before, left: 0 };
   }
   const at = new Date().toISOString();
@@ -119,9 +124,12 @@ export async function dryRun(
   await writeFile(paths.messages, messagesFile(config.identity.email, config.oldEmails), {
     mode: 0o600,
   });
-  await filterRepo(ctx.run, paths.mirror, paths.mailmap, paths.messages, patterns);
-  const signed = options.sign
-    ? await signMine(ctx.run, paths.mirror, config.identity.email)
+  const originalSigned = options.sign ? await signedCommits(ctx.run, paths.mirror) : undefined;
+  if (before.matching > 0 || before.matchingTags > 0) {
+    await filterRepo(ctx.run, paths.mirror, paths.mailmap, paths.messages, patterns);
+  }
+  const signed = originalSigned
+    ? await signMine(ctx.run, paths.mirror, config.identity, originalSigned)
     : undefined;
   const after = await scan(ctx.run, paths.mirror, config.oldEmails, matchers);
   const postRefs = await localRefs(ctx.run, paths.mirror);
@@ -189,7 +197,7 @@ export function report(
 
 export function signReport(signed: SignResult, unsigned: number): string {
   const lines = [
-    `Signed ${signed.signed} of your commits; ${signed.recreated - signed.signed} other commits were re-parented and ${signed.othersLost} of them lose a signature. Tags moved: ${signed.tagsMoved}.`,
+    `Signed ${signed.signed} of your commits, ${signed.web} of them made on github.com and now committed as you. ${signed.recreated - signed.signed} other commits were rebuilt unsigned. Signatures lost: ${signed.lost}. Tags moved: ${signed.tagsMoved}.`,
     unsigned === 0
       ? "Proof: every commit you committed carries a good signature."
       : `Proof FAILED: ${unsigned} of your commits have no good signature.`,
