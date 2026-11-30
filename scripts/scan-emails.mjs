@@ -3,7 +3,12 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
-const ALLOWED = [/^git@github\.com$/i, /@example\.com$/i, /@users\.noreply\.github\.com$/i];
+const ALLOWED = [
+  /^git@github\.com$/i,
+  /^noreply@github\.com$/i,
+  /@example\.com$/i,
+  /@users\.noreply\.github\.com$/i,
+];
 
 function files(path) {
   if (!statSync(path).isDirectory()) return [path];

@@ -107,6 +107,77 @@ describe("dry run with --sign", () => {
     expect(statuses(repoPaths(ctx.cache, "repo").mirror)[1]).toBe(`mine ${IDENTITY.email} N`);
   });
 
+  it("should commit as you and sign the commits you made on github.com", async () => {
+    const work = join(root, "web");
+    const webRemote = join(root, "web.git");
+    git(root, ["init", "--quiet", work]);
+    commitAs(work, OLD[0] ?? "", "local");
+    commitAs(work, OLD[0] ?? "", "on the web", "noreply@github.com");
+    commitAs(work, "tester@example.com", "theirs on the web", "noreply@github.com");
+    git(root, ["clone", "--quiet", "--bare", work, webRemote]);
+    const dates = git(webRemote, ["log", "--format=%at %ct", "main"]);
+    const result = await dryRun(ctx, config, "web", webRemote, { sign: true });
+    const mirror = repoPaths(ctx.cache, "web").mirror;
+    expect(result.left).toBe(0);
+    expect(statuses(mirror)).toEqual([
+      "theirs on the web noreply@github.com N",
+      `on the web ${IDENTITY.email} G`,
+      `local ${IDENTITY.email} G`,
+    ]);
+    expect(git(mirror, ["log", "--format=%at %ct", "main"])).toBe(dates);
+    expect(logs.join("\n")).toMatch(/Signed 2 of your commits, 1 of them made on github\.com/);
+  });
+
+  it("should sign your web commits even when no old address is left", async () => {
+    const work = join(root, "clean");
+    const cleanRemote = join(root, "clean.git");
+    git(root, ["init", "--quiet", work]);
+    git(work, ["commit", "--quiet", "--allow-empty", "-S", "-m", "signed"], {
+      GIT_AUTHOR_NAME: IDENTITY.name,
+      GIT_AUTHOR_EMAIL: IDENTITY.email,
+      GIT_COMMITTER_NAME: IDENTITY.name,
+      GIT_COMMITTER_EMAIL: IDENTITY.email,
+    });
+    commitAs(work, IDENTITY.email, "on the web", "noreply@github.com");
+    git(root, ["clone", "--quiet", "--bare", work, cleanRemote]);
+    const first = git(cleanRemote, ["rev-parse", "main~1"]);
+    const result = await dryRun(ctx, config, "clean", cleanRemote, { sign: true });
+    expect(result.left).toBe(0);
+    const mirror = repoPaths(ctx.cache, "clean").mirror;
+    expect(statuses(mirror)).toEqual([
+      `on the web ${IDENTITY.email} G`,
+      `signed ${IDENTITY.email} G`,
+    ]);
+    expect(git(mirror, ["rev-parse", "main~1"])).toBe(first);
+  });
+
+  it("should say nothing is to rewrite when no address is left and all your commits are signed", async () => {
+    const work = join(root, "done");
+    const doneRemote = join(root, "done.git");
+    git(root, ["init", "--quiet", work]);
+    commitAs(work, "tester@example.com", "theirs");
+    git(root, ["clone", "--quiet", "--bare", work, doneRemote]);
+    const result = await dryRun(ctx, config, "done", doneRemote, { sign: true });
+    expect(result.after).toBeUndefined();
+    expect(logs.join("\n")).toMatch(/every commit of yours is signed\. Nothing to rewrite\./);
+  });
+
+  it("should count the signatures of other people that the rewrite loses", async () => {
+    const work = join(root, "signed");
+    const signedRemote = join(root, "signed.git");
+    git(root, ["init", "--quiet", work]);
+    commitAs(work, OLD[0] ?? "", "mine");
+    git(work, ["commit", "--quiet", "--allow-empty", "-S", "-m", "theirs signed"], {
+      GIT_AUTHOR_NAME: "Someone",
+      GIT_AUTHOR_EMAIL: "tester@example.com",
+      GIT_COMMITTER_NAME: "Someone",
+      GIT_COMMITTER_EMAIL: "tester@example.com",
+    });
+    git(root, ["clone", "--quiet", "--bare", work, signedRemote]);
+    await dryRun(ctx, config, "signed", signedRemote, { sign: true });
+    expect(logs.join("\n")).toMatch(/Signatures lost: 1\./);
+  });
+
   it("should stop with an unlock hint when the signing key cannot sign", async () => {
     appendFileSync(join(root, "gitconfig"), "[user]\n\tsigningkey = 0000000000000000\n");
     await expect(dryRun(ctx, config, "repo", remote, { sign: true })).rejects.toThrow(
