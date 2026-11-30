@@ -244,11 +244,8 @@ export interface PushOutcome {
 
 export async function forcePush(runner: Run, dir: string, url: string): Promise<PushOutcome> {
   const existing = await runner("git", ["-C", dir, "remote", "get-url", "origin"]);
-  if (existing.code === 0) {
-    await runOk(runner, "git", ["-C", dir, "remote", "set-url", "origin", url]);
-  } else {
-    await runOk(runner, "git", ["-C", dir, "remote", "add", "origin", url]);
-  }
+  if (existing.code === 0) await runOk(runner, "git", ["-C", dir, "remote", "remove", "origin"]);
+  await runOk(runner, "git", ["-C", dir, "remote", "add", "origin", url]);
   const branches = await runner("git", ["-C", dir, "push", "--force", "--all", "origin"]);
   if (branches.code !== 0) return { ok: false, output: branches.stderr };
   const tags = await runner("git", ["-C", dir, "push", "--force", "--tags", "origin"]);
