@@ -71,7 +71,9 @@ Exit codes: `0` ok, `1` error, `2` old addresses still present.
   commits you committed, with your git signing key (unlock it first, e.g. `echo test | gpg --clearsign >/dev/null`);
   the proof then checks each of them has a good signature. A commit you made on github.com (authored by you,
   committed and signed by GitHub) loses GitHub's signature; with `--sign` it is committed as you, same date,
-  and signed with your key. Signatures by other people cannot be redone: the report counts them. `dry-run --sign` also works on a
+  and signed with your key. A signed commit the rewrite does not change (a merge GitHub made, someone else's commit before yours) is put
+  back as it was, with its signature. Signatures by other people on commits that do change cannot be redone: the
+  report counts them. `dry-run --sign` also works on a
   repo that has no old address left, to sign the commits of yours that still lack a signature.
 - Each dry run saves the original history to `~/.cache/purge-git/<repo>/backups/<time>.bundle` (mode 0600)
   and never deletes one. To restore: `git clone --mirror <bundle> restore.git`, then from `restore.git`
