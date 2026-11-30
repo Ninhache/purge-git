@@ -151,6 +151,21 @@ describe("dry run with --sign", () => {
     expect(git(mirror, ["rev-parse", "main~1"])).toBe(first);
   });
 
+  it("should push branches and tags without deleting any when the clone was not filtered", async () => {
+    const work = join(root, "tagged");
+    const taggedRemote = join(root, "tagged.git");
+    git(root, ["init", "--quiet", work]);
+    commitAs(work, IDENTITY.email, "on the web", "noreply@github.com");
+    git(work, ["branch", "side"]);
+    git(work, ["tag", "-a", "v1", "-m", "release"]);
+    git(root, ["clone", "--quiet", "--bare", work, taggedRemote]);
+    await dryRun(ctx, config, "tagged", taggedRemote, { sign: true });
+    await push(ctx, config, "tagged", taggedRemote);
+    const refs = git(taggedRemote, ["for-each-ref", "--format=%(refname)"]).trim().split("\n");
+    expect(refs).toEqual(["refs/heads/main", "refs/heads/side", "refs/tags/v1"]);
+    expect(statuses(taggedRemote)).toEqual([`on the web ${IDENTITY.email} G`]);
+  });
+
   it("should say nothing is to rewrite when no address is left and all your commits are signed", async () => {
     const work = join(root, "done");
     const doneRemote = join(root, "done.git");
